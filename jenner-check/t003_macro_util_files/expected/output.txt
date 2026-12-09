@@ -1,0 +1,22 @@
+                                                   The Jenner System             10:53 Wednesday, December 9, 2026     1
+
+                                                   The FREQ Procedure
+
+                                                                  Cumulative    Cumulative
+                              FAC_NET    Frequency     Percent     Frequency      Percent
+                              ------------------------------------------------------------
+                              F_N              15       16.67            15        16.67
+                              F_Y              30       33.33            45        50.00
+                              P_N              15       16.67            60        66.67
+                              P_Y              30       33.33            90       100.00
+                                                   The Jenner System             10:53 Wednesday, December 9, 2026     2
+
+                                                                                                             FAC_
+       Obs    client    enrolid    efamid    plan      svcdate       pddate    facprof    paidntwk    pay    NET
+
+        1       135        1          1      1059    10MAY2012    30MAY2012       P          Y        101    P_Y
+        2       135        1          1      1059    10AUG2012    30AUG2012       F          Y        201    F_Y
+        3       135        1          1      1059    10NOV2012    30NOV2012       P          Y        301    P_Y
+        4       135        2          1      1059    10JUN2012    30JUN2012       F          Y        102    F_Y
+        5       135        2          1      1059    10SEP2012    30SEP2012       P          Y        202    P_Y
+

@@ -1,0 +1,1080 @@
+1          options obs=100; /* cap input rows for the captured run */
+NOTE: Option OBS changed to 100.
+2
+3          /* mock MarketScan-shaped inputs so the macro can run */
+4          libname outsas ".";
+NOTE: Library OUTSAS assigned path=..
+5          libname arch2011 ".";
+NOTE: Library ARCH2011 assigned path=..
+6          libname arch2012 ".";
+NOTE: Library ARCH2012 assigned path=..
+7          libname arch2013 ".";
+NOTE: Library ARCH2013 assigned path=..
+8          %macro mk;
+9            %do y=11 %to 13;
+10             data arch20&y..ccaea&y.3;
+11               client=135; hlthplan=1;
+12               array plan{12} plan1-plan12;
+13               do enrolid=1 to 90;
+14                 do m=1 to 12;
+15                   plan{m}=1059;
+16                   if enrolid>60 then do; plan{m}=1060; end;
+17                   if &y=11 and m<=5 and enrolid>60 then plan{m}=.;
+18                 end;
+19                 output;
+20               end;
+21               drop m;
+22             run;
+23           %end;
+24           data arch2012.ccaep123;
+25             client=135; plan=1059; plankey=9001; seqnum=1; output;
+26             plan=1060; plankey=9002; seqnum=1; output;
+27             plan=1060; plankey=9003; seqnum=2; output;
+28           run;
+29         %mend mk;
+30         %mk
+31
+32         %macro create_enroll_all(cy /*a two-digit integer identifying the current year of analysis (positional)*/,
+NOTE: DATA ARCH2011.CCAEA113
+
+
+NOTE: The data set ARCH2011.CCAEA113 has 90 observations and 15 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA ARCH2012.CCAEA123
+
+
+NOTE: The data set ARCH2012.CCAEA123 has 90 observations and 15 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA ARCH2013.CCAEA133
+
+
+NOTE: The data set ARCH2013.CCAEA133 has 90 observations and 15 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA ARCH2012.CCAEP123
+
+
+NOTE: The data set ARCH2012.CCAEP123 has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+33         						client /*an integer indicating the marketscan client (positional)*/,
+34         						months=12 /*The number of months to consider (default is 12)*/,
+35         						outfile=enroll /*the output sas dataset (default is enroll)*/,
+36         						outlib=outsas /*the output library (default is outsas)*/,
+37         						ver_set=outsas.versions /*the dataset contains marketscan versions(default outsas.versions)*/
+38         );
+39          /*MACRO DETECT ENROLL YEAR
+40          **Description: This helper function determines the enrollment year for an insurance plan
+41          **				by using enrollment patterns from the current, prior, and proximal year
+42          **
+43          **CHANGE LOG:
+44          ** -----------------------------------------------------------------------------------------------------------
+45          ** date        | action 									 |developer																												|Developer
+46          ** ------------+-----------------------------------------------------------------------------------------------
+47          ** 20161005		Initial Development of program  			TJF
+48          ** 20170220  		Adjusted to become helper macro			 	TJF
+49          ** 20170306		Removed any references to plankey			TJF
+50          ** 20170315		Appended plankey from CCAEPYYV file from	TJF
+51          **					current year (YY=cy) file
+52          */
+53
+54
+55          /*DEBUGGING
+56            	%let cy = 12;
+57            	%let client=135;
+58            	%let months=12;
+59            	%let outfile=enroll;
+60         	%let outlib=outsas;
+61          */
+62
+63
+64
+65         	 /*set prior, current, and future year values and versions*/
+66         	 %let py = %sysfunc(sum(%sysfunc(inputn(&cy, comma9.)),-1)); /*prior year*/
+67
+68         	 %if cy = 15 %then %do;
+69         			%let fy = cy; /*current year is last year*/
+70         	   	%end;
+71         	 %else %do;
+72         			%let fy = %sysfunc(sum(%sysfunc(inputn(&cy, comma9.)),+1)); /*prior year*/
+73         		%end;
+74
+75         	 %do yr=&py %to &fy;	/*create a "long enrollment file*/
+76
+77
+78         	 /*  UNEEDED 20170301
+79         		data _null_;
+80         			set &ver_set.(where=(year=&yr.));
+81         			call symput('ver',put(version, 1. -L));
+82         		run;
+83         		*/
+84
+85
+86         	%if &yr.=15 %then %do;
+87         			%let ver = 1;
+88         	%end;
+89         	%else %if &yr.=14 %then %do;
+90         			%let ver = 2;
+91         	%end;
+92         	%else %do;
+93         			%let ver = 3;
+94         	%end;
+95
+96         	%do i=1 %to &months;
+97         			proc freq data=ARCH20&yr..ccaea&yr&ver.(where=(client=&client.))  noprint;
+98         				/*NOTE:   This step "pivots" the enrollment data for each plan (plan1-plan12) variables to long form
+99         						   to create the following dataset structure:
+100        										hlthplan  client  plan  enrollment yearmonth
+101        						  IT IS PERFORMANCE DRAG DUE TO REPEATED CALLS TO THE CCAEA FILES.
+102        			               Option) replacement by Proc Transpose or data step is an option
+103        								NOTE) the yearmonth variable is needed is later steps and would need to be created
+104        				*/
+105        					table hlthplan*client*plan&i/ out=&outlib..tmp;
+106        			run;
+107
+108        			%if &i=1 AND &yr=&py %then %do;
+109        					data &outlib..&outfile (keep = hlthplan client plan count year month yearmonth);
+110        						 set &outlib..tmp;
+111        						 year = &yr;
+112        						 month = &i;
+113        						 yearmonth = 100*year+month;
+114        						 rename plan&i = plan
+115        						 				 ;
+116        					run;
+117        			%end;
+118
+119        			%else %do;
+120        					data &outlib..&outfile(keep = hlthplan client plan count year month yearmonth);
+121        						set &outlib..&outfile(in=a)
+122        						    &outlib..tmp(in=b
+123        						    		   rename=(plan&i=plan)
+124        						    	  );
+125        						if b then do;
+126        						 year = &yr;
+127        						 month = &i;
+128        						 yearmonth = 100*year+month;
+129         						end;
+130        					run;
+131        			%end;
+132
+133        		proc datasets library=&outlib. noprint;
+134        			delete tmp;
+135        		run;
+136
+137        	%end;
+138         %end;
+139
+140          /*sort and transpose the client data*/
+141         proc sort data=&outlib..&outfile.(keep=count yearmonth plan client)
+142         								 out=&outlib..tmp;
+143        	 by client plan;
+144         run;
+145
+146         proc transpose data=&outlib..tmp
+147         				out=&outlib..&outfile
+148         				name=enrollment
+149        				label=label
+150        				prefix=m;
+151        	by client plan;
+152        	id yearmonth;
+153        	var count;
+154         run;
+155
+156         /*add plnkey variable back to dataset: 20170315 edits*/
+157         	/*note1: this is only for years prior to 2014 (if statement used)*/
+158         	/*note2: The 1st month (plan1) is used in matching. NO MATCHING TO ACTUAL PLAN START MONTH IS ENFORCED*/
+159        %if &cy<14 %then %do;
+160        	%let ver = 3;
+161        	proc sql;
+162        		create table &outlib..&outfile as
+163        			select 	a.*,
+164        					b.plankey
+165        			from
+166        				&outlib..&outfile as a
+167        			  LEFT JOIN
+168        				(select
+169        					client,
+170        					plan,
+171        					plankey
+172        				 from (
+173        						select
+174        							client,
+175        							plan,
+176        							plankey,
+177        							seqnum,
+178        							min(seqnum) as min_seqnum
+179        						from
+180        				  			ARCH20&cy..ccaep&cy&ver.(where=(client=&client.))
+181        						group by client, plan
+182        						)
+183        				  where seqnum=min_seqnum
+184        				  ) as b
+185        			 	on (a.plan = b.plan)
+186        	;
+187        	quit;
+188        %end;
+189        %else %do;
+190        	data &outlib..&outfile;
+191        		set &outlib..&outfile;
+192        		plankey = .;
+193        	run;
+194        %end;
+195
+196         proc datasets library=&outlib. noprint;
+197        		delete tmp;
+198         run;
+199
+200        %mend create_enroll_all;
+201
+202
+203        %macro plan_year(cy /*a two-digit integer identifying the current year of analysis (positional)*/,
+204        				 client /*an integer indicating the marketscan client (positional)*/,
+205        				 months=12 /*the number of months to consider (default is 12)*/,
+206        				 pct_chg=.1 /*the minimum percentage change to signal a new enrollment year(default is 10%)*/,
+207                         min_pln=100 /*the minimum allowable plan enrollment (default is 100)*/,
+208                         client_rule=0	/*the client-level rule when no plan signal exists (0=enrollment-default, 1=plans)*/,
+209        				 outfile=client_plan_year /*the output file(default is outsas.client_plan_year) (also used by helper macro and overwritten)*/,
+210        				 outlib=outsas /*the output library (default is outsas)*/,
+211        				 ver_set=outsas.versions /*the dataset contains marketscan versions(default outsas.versions)*/
+212        	);
+213         /*MACRO PLAN YEAR
+214         **Description: This macro determines the start month and end month for all plans for the identified client
+215         **
+216         **ALGORITHM:
+217         **	Plan year is identified using enrollment files.  The default is to identify each plan separately.  When no
+218         ** clear signal for the plan can be identified, the client level signal is used.
+219         **   The steps are:
+220         **			Step 1: Create a 36 month (prior, current, and future year) enrollment file
+221         **					NOTE: Calls create_enroll_all() macro to create file
+222         **			Step 2: Identify the start of the cy plan-year for each plan looking at:
+223         **				a) Jan (cy) start
+224         **				b) backward for plan start
+225         **				c) forward for plan start
+226         **				d) percentage enrollment change
+227         **			Step 3: Identify the client-level start of cy plan-year using
+228         **				a) largest enrollment from plan year
+229         **				b) greatest number of plans
+230         **			Step 4: Create plan level start and end file
+231         **
+232         **DEPENDENCIES:
+233         **		MACRO: create_enroll_all()
+234         **
+235         **CHANGE LOG:
+236         ** -----------------------------------------------------------------------------------------------------------
+237         ** date        | action 									 |developer																												|Developer
+238         ** ------------+-----------------------------------------------------------------------------------------------
+239         ** 20161005		Initial Development of program  			TJF
+240         ** 20170220  		Adjusted to call helper macro			 	TJF
+241         ** 20170221		Created dynamic references for outlib		tjf
+242         **					and outfile
+243         **					Passed references for helper functions
+244         **20170306			Removed reference to plankey				tjf
+245         **20170315			Added Plankey as created in Enroll_All 		tjf
+246         */
+247
+248         /*Step 1: create file and define all years*/
+249        	 %let py = %sysfunc(sum(%sysfunc(inputn(&cy, comma9.)),-1)); /*prior year*/
+250        	 %let fy = %sysfunc(sum(%sysfunc(inputn(&cy, comma9.)), 1)); /*future year*/
+251
+252        	 /*create 36 month enrollment file*/
+253        	 %create_enroll_all(&cy.,&client.,outfile=&outfile.,outlib=&outlib.,ver_set=&ver_set.); /*create transposed enrollment file*/
+254
+255        /*Step 2: Identify Plan-level plan year*/
+256        	data &outlib..plan_st_end /*(keep= plankey client plan stp cy_max st_mth end_mth max_enr_chg rule)*/;
+257        		set &outlib..&outfile.; /*NOTE: This needs to be connected to create_enroll_all output file: default=enroll*/
+258        			/*Identify the plan enrollment using the following hierarchical rules
+259        				1) Test for Jan start (no enrollment in Dec_PY AND enrollement Jan_CY
+260        				2) Scan PY: PY_Month with enrollment with no enrollment prior
+261        				3) Scan CY: CY_Month enrollment with non in next month
+262        				4) Percentage Enrollment Change: Look for a percentage change in order of:
+263        					-Jan start
+264        					-forward and back start
+265        			NOTE: stp variable indicates how plan year was detected using hierarchical look:
+266        				101 : Enrollment in Jan with no enrollment in Dec of prior year
+267        				2xx : Enrollment in PY Month xx with no enrollment in PY month xx-1
+268        				3xx : Enrollment in FY Month xx with no enrollment in FY month xx+1
+269        				4xx : Pct change from PY Dec to CY Jan >= Required Pct_Chg parameter
+270        				5xx : Pct change from PY month xx-1 to PY month xx >= Required Pct_Chg parameter
+271        				6xx : Pct change from FY month xx to FY month xx+1 >= Required Pct_Chg parameter
+272        			*/
+273
+274        		array py_m {12} m&py.01-m&py.12;
+275        		array cy_m {12} m&cy.01-m&cy.12;
+276        		array fy_m {12} m&fy.01-m&fy.12;
+277        		stp=.;
+278        		rule = &client_rule.;
+279
+280        		cy_max=.;
+281        		cy_n = dim(cy_m);
+282        		do a=1 to dim(cy_m);
+283        			cy_max = max(cy_max, cy_m{a});
+284        			cy_n = cy_n - missing(cy_m{a});
+285        		end;
+286
+287        		if (cy_max<&min_pln OR cy_n=0 OR plan=.) then delete;
+288
+289        		/*Use enrollment patterns to identify plan year*/
+290        		if (m&cy.01>0 AND missing(m&py.12))  then do;  /*test for Jan start*/
+291        				st_mth 	= &cy.01;
+292        				end_mth	= &cy.12;
+293        				stp=1*100+1;
+294        			end;
+295        		else do i=12 to 2 by -1 until(stp>0);         /*search backward for clear start month*/
+296        				if (py_m{i}>0 & missing(py_m{i-1})) then do;
+297        						st_mth = &py*100 + i;
+298        						end_mth = &cy*100 + (i-1);
+299        						stp = 2*100+i;
+300        					end;
+301        			end;
+302
+303        		if stp=. then do j=1 to 11 by 1 until(stp>0); /*if no Jan start AND no  prior year start, look forward*/
+304        				if (fy_m{j}>0 AND missing(fy_m{j+1})) then do;
+305        						st_mth  = &cy*100 + j+1;
+306        						end_mth = &fy*100 + j;
+307        						stp=3*100+j;
+308        					end;
+309        			end;
+310
+311        		/*if no clear enrollment pattern, look at pct changes in enrollment*/
+312        		max_enr_chg = .;
+313        		if (abs(m&cy.01 - m&py.12)/m&py.12 ge &pct_chg.)  then do;  /*search for Jan pct start*/
+314        				max_enr_chg = max(max_enr_chg, abs(m&cy.01 - m&py.12)/m&py.12);
+315        				st_mth 	= &cy.01;
+316        				end_mth	= &cy.12;
+317        				stp=4*100+1;
+318        			end;
+319
+320        		if stp=. then do k=12 to 2 by -1 until(stp>0);/*backward pct search*/
+321        				max_enr_chg = max(max_enr_chg, abs(py_m{k}-py_m{k-1})/py_m{k});
+322        				if((abs(py_m{k}-py_m{k-1})/py_m{k}) ge &pct_chg.) then do;
+323        						st_mth = &py*100 + k;
+324        						end_mth = &cy*100 + (k-1);
+325        						stp=5*100+k;
+326        					end;
+327        			end;
+328
+329        		if stp=. then do l=1 to 11 by 1 until(stp>0);/*forward pct search*/
+330        				max_enr_chg = max(max_enr_chg, abs(fy_m{l}-fy_m{l+1})/py_m{l});
+331        				if((abs(fy_m{l}-fy_m{l+1})/py_m{l}) ge &pct_chg.) then do;
+332        						st_mth  = &cy*100 + l+1;
+333        						end_mth = &fy*100 + l;
+334        						stp=6*100+l;
+335        					end;
+336        	end;
+337        	run;
+338
+339         	proc datasets library=&outlib. noprint;
+340        		delete &outfile.;
+341         	run;
+342
+343        	/*Identify the Client-level plan year*/
+344        	proc means data=&outlib..plan_st_end(where=(stp ne .)) noprint;
+345        		class st_mth end_mth;
+346        		var cy_max plan;
+347        		output out=&outlib..client_level
+348        			sum(cy_max)=total_max
+349        			n(plan)=plans;
+350        	run;
+351
+352        	proc sort data=&outlib..client_level(where=(st_mth ne . AND end_mth ne .));
+353        		by descending plans total_max;
+354        	run;
+355
+356        	proc sql; /*identify the client-level maxes*/
+357        		create table &outlib..client_max as
+358        			select	a.*
+359        			from &outlib..client_level as a
+360        			having (a.total_max = max(a.total_max)
+361        					OR
+362        	 			   a.plans = max(a.plans)
+363        			   	  )
+364        		;
+365        		create table &outlib..&outfile. as
+366        			select	a.client,
+367        					a.plan,
+368        					a.plankey,
+369
+370        					case
+371        						when (a.stp=. and a.rule=0) then b.st_mth
+372        						when (a.stp=. and a.rule=1) then c.st_mth
+373        						else a.st_mth
+374        					end as st_mth,
+375
+376        					case
+377        						when (a.stp=. and a.rule=0) then b.end_mth
+378        						when (a.stp=. and a.rule=1) then c.end_mth
+379        						else a.end_mth
+380        					end as end_mth,
+381
+382        					case
+383        						when (a.stp=.) then 700
+384        						else a.stp
+385        					end as stp,
+386
+387        					a.cy_max as max_enroll,
+388
+389        					a.st_mth as pl_st_mth,
+390        					a.end_mth as pl_end_mth,
+391
+392        					b.total_max as client_total_max,
+393        					c.plans   as client_plans_max,
+394
+395        					b.st_mth  as enroll_st_mth,
+396        					b.end_mth as enroll_end_mth,
+397
+398        					c.st_mth  as plan_st_mth,
+399        					c.end_mth as plan_end_mth
+400
+401        			from &outlib..plan_st_end as a,
+402        				 (select
+403        				 	bb.*
+404        					from &outlib..client_max as bb
+405        					having (bb.total_max =max(bb.total_max))
+406        				  ) as b,
+407        				  (select
+408        				  	cc.*
+409        					from &outlib..client_max as cc
+410        					having (cc.plans=max(cc.plans))
+411        				  ) as c
+412        		;
+413        	quit;
+414
+415        	data &outlib..&outfile. /*(drop=st_mth end_mth) identify the year and month as separate variables*/;
+416        		set &outlib..&outfile.;
+417        		st_year = round(st_mth,100)/100;
+418        		st_month = st_mth-round(st_mth,100);
+419        		end_year = round(end_mth,100)/100;
+420        		end_month = end_mth-round(end_mth,100);
+421        	run;
+422
+423        	proc datasets library=&outlib. noprint;
+424        		delete plan_st_end;
+425        		delete client_level
+426        		delete client_max
+427         	run;
+428
+429        %mend plan_year;
+430
+431
+432
+433
+434
+435        %plan_year(12,135,min_pln=20,outfile=client_plan_year,outlib=outsas);
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 2 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 2 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 4 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 4 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 6 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 6 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 8 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 8 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 10 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 10 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 12 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 12 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 14 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 14 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 16 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 16 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 18 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 18 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 20 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 20 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 22 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 22 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 24 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 24 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 26 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 26 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 28 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 28 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 30 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 30 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 32 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 32 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 34 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 34 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 36 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 36 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 38 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 38 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 40 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 40 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 42 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 42 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 44 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 44 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 46 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 46 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 48 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 48 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 50 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 50 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 52 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 52 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 54 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 54 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 56 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 56 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 58 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 58 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 60 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 60 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 62 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 62 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 64 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 64 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 66 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 66 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 68 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 68 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 70 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 70 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 72 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC SORT data=OUTSAS.CLIENT_PLAN_YEAR
+
+NOTE: There were 72 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: The data set OUTSAS.TMP has 72 observations and 4 variables.
+NOTE: PROC SORT statement used.
+NOTE: PROC TRANSPOSE data=OUTSAS.TMP
+
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 3 observations and 39 variables.
+NOTE: PROC SQL 
+
+WARNING: This CREATE TABLE statement recursively references the target table. A consequence of this is a possible data integrity problem.
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: Table OUTSAS.CLIENT_PLAN_YEAR created, with 3 rows and 40 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: DATA OUTSAS.PLAN_ST_END
+
+NOTE: A missing value is less than every number, so comparisons were true for missing
+      values. To leave them out, write "not missing(x) and" before the comparison.
+      Each place is given by: (Number of times) at (Line):(Column).
+
+NOTE: There were 3 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: The data set OUTSAS.PLAN_ST_END has 2 observations and 52 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.CLIENT_PLAN_YEAR (memtype=DATA).
+NOTE: PROC MEANS
+NOTE: The data set OUTSAS.CLIENT_LEVEL has 4 observations and 6 variables.
+NOTE: PROC MEANS statement used.
+NOTE: PROC SORT data=OUTSAS.CLIENT_LEVEL
+
+NOTE: There were 1 observations read from the data set OUTSAS.CLIENT_LEVEL.
+      WHERE (st_mth not = .) and (end_mth not = .);
+NOTE: The data set OUTSAS.CLIENT_LEVEL has 1 observations and 6 variables.
+NOTE: PROC SORT statement used.
+NOTE: PROC SQL 
+
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: Table OUTSAS.CLIENT_MAX created, with 1 rows and 6 columns.
+NOTE: The execution of this query involves performing one or more Cartesian product joins that can not be optimized.
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: Table OUTSAS.CLIENT_PLAN_YEAR created, with 2 rows and 15 columns.
+NOTE: PROC SQL statement used.
+NOTE: DATA OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 2 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: The data set OUTSAS.CLIENT_PLAN_YEAR has 2 observations and 19 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+436        proc print data=outsas.client_plan_year; var client plan stp st_mth end_mth max_enroll st_year st_month end_year end_month; run;
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.PLAN_ST_END (memtype=DATA).
+NOTE: Deleting OUTSAS.CLIENT_LEVEL (memtype=DATA).
+NOTE: The file OUTSAS.DELETE (memtype=DATA) was not found, but appears on a DELETE statement.
+NOTE: Deleting OUTSAS.CLIENT_MAX (memtype=DATA).
+NOTE: The file OUTSAS.RUN (memtype=DATA) was not found, but appears on a DELETE statement.
+NOTE: PROC PRINT data=OUTSAS.CLIENT_PLAN_YEAR
+
+
+NOTE: There were 2 observations read from the data set OUTSAS.CLIENT_PLAN_YEAR.
+NOTE: PROC PRINT elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds

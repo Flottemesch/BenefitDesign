@@ -1,0 +1,7 @@
+{
+  "bundle": "t003_macro_util_files",
+  "source_file": "MACRO_Util_Files_Unix_v3.sas",
+  "source_blob_sha": "bad674fc1b033cd227e502f7b36e510abd095cc6",
+  "source_commit": "599a051ebc2a33f79ccb18f07d39aa650b9bbf97",
+  "notes": "util_files called for client 135 plan 1059, year 12, against mock enrollment, outpatient, inpatient and rx claim files; macro source included unmodified, mock data and caller added"
+}

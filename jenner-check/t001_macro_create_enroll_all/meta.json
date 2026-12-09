@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_macro_create_enroll_all",
+  "source_file": "MACRO_Create_Enroll_All_Unix_v3.sas",
+  "source_blob_sha": "15e87534ed303d5cf397cbc1d11dec422c53635b",
+  "source_commit": "599a051ebc2a33f79ccb18f07d39aa650b9bbf97",
+  "notes": "create_enroll_all called for client 135, cy=12, against small mock ARCH2011-2013 enrollment files; macro source included unmodified, mock data and caller added"
+}

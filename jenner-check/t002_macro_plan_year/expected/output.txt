@@ -1,0 +1,8 @@
+                                                   The Jenner System             10:53 Wednesday, December 9, 2026     1
+
+                                                 st_    end_     max_      st_     st_     end_     end_
+                Obs    client    plan    stp     mth     mth    enroll    year    month    year    month
+
+                 1       135     1059    700    1106    1205      60       11       6       12       5
+                 2       135     1060    206    1106    1205      30       11       6       12       5
+

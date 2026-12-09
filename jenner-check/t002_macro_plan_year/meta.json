@@ -1,0 +1,7 @@
+{
+  "bundle": "t002_macro_plan_year",
+  "source_file": "MACRO_Plan_Year_Unix_v3.sas",
+  "source_blob_sha": "3e9282c53517aed0284f13d49b5f10c47904f104",
+  "source_commit": "599a051ebc2a33f79ccb18f07d39aa650b9bbf97",
+  "notes": "plan_year (with create_enroll_all) called for client 135, cy=12, min_pln=20, mock enrollment files; macro source included unmodified, mock data and caller added"
+}

@@ -1,0 +1,803 @@
+1          options obs=100; /* cap input rows for the captured run */
+NOTE: Option OBS changed to 100.
+2
+3          /* mock MarketScan-shaped inputs so the macro can run */
+4          libname outsas ".";
+NOTE: Library OUTSAS assigned path=..
+5          libname arch2011 ".";
+NOTE: Library ARCH2011 assigned path=..
+6          libname arch2012 ".";
+NOTE: Library ARCH2012 assigned path=..
+7          libname arch2013 ".";
+NOTE: Library ARCH2013 assigned path=..
+8          %macro mk;
+9            %do y=11 %to 13;
+10             data arch20&y..ccaea&y.3;
+11               client=135; hlthplan=1;
+12               array plan{12} plan1-plan12;
+13               do enrolid=1 to 90;
+14                 do m=1 to 12;
+15                   plan{m}=1059;
+16                   if enrolid>60 then do; plan{m}=1060; end;
+17                   if &y=11 and m<=5 and enrolid>60 then plan{m}=.;
+18                 end;
+19                 output;
+20               end;
+21               drop m;
+22             run;
+23           %end;
+24           data arch2012.ccaep123;
+25             client=135; plan=1059; plankey=9001; seqnum=1; output;
+26             plan=1060; plankey=9002; seqnum=1; output;
+27             plan=1060; plankey=9003; seqnum=2; output;
+28           run;
+29         %mend mk;
+30         %mk
+31
+32         %macro create_enroll_all(cy /*a two-digit integer identifying the current year of analysis (positional)*/,
+NOTE: DATA ARCH2011.CCAEA113
+
+
+NOTE: The data set ARCH2011.CCAEA113 has 90 observations and 15 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA ARCH2012.CCAEA123
+
+
+NOTE: The data set ARCH2012.CCAEA123 has 90 observations and 15 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA ARCH2013.CCAEA133
+
+
+NOTE: The data set ARCH2013.CCAEA133 has 90 observations and 15 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA ARCH2012.CCAEP123
+
+
+NOTE: The data set ARCH2012.CCAEP123 has 3 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+33         						client /*an integer indicating the marketscan client (positional)*/,
+34         						months=12 /*The number of months to consider (default is 12)*/,
+35         						outfile=enroll /*the output sas dataset (default is enroll)*/,
+36         						outlib=outsas /*the output library (default is outsas)*/,
+37         						ver_set=outsas.versions /*the dataset contains marketscan versions(default outsas.versions)*/
+38         );
+39          /*MACRO DETECT ENROLL YEAR
+40          **Description: This helper function determines the enrollment year for an insurance plan
+41          **				by using enrollment patterns from the current, prior, and proximal year
+42          **
+43          **CHANGE LOG:
+44          ** -----------------------------------------------------------------------------------------------------------
+45          ** date        | action 									 |developer																												|Developer
+46          ** ------------+-----------------------------------------------------------------------------------------------
+47          ** 20161005		Initial Development of program  			TJF
+48          ** 20170220  		Adjusted to become helper macro			 	TJF
+49          ** 20170306		Removed any references to plankey			TJF
+50          ** 20170315		Appended plankey from CCAEPYYV file from	TJF
+51          **					current year (YY=cy) file
+52          */
+53
+54
+55          /*DEBUGGING
+56            	%let cy = 12;
+57            	%let client=135;
+58            	%let months=12;
+59            	%let outfile=enroll;
+60         	%let outlib=outsas;
+61          */
+62
+63
+64
+65         	 /*set prior, current, and future year values and versions*/
+66         	 %let py = %sysfunc(sum(%sysfunc(inputn(&cy, comma9.)),-1)); /*prior year*/
+67
+68         	 %if cy = 15 %then %do;
+69         			%let fy = cy; /*current year is last year*/
+70         	   	%end;
+71         	 %else %do;
+72         			%let fy = %sysfunc(sum(%sysfunc(inputn(&cy, comma9.)),+1)); /*prior year*/
+73         		%end;
+74
+75         	 %do yr=&py %to &fy;	/*create a "long enrollment file*/
+76
+77
+78         	 /*  UNEEDED 20170301
+79         		data _null_;
+80         			set &ver_set.(where=(year=&yr.));
+81         			call symput('ver',put(version, 1. -L));
+82         		run;
+83         		*/
+84
+85
+86         	%if &yr.=15 %then %do;
+87         			%let ver = 1;
+88         	%end;
+89         	%else %if &yr.=14 %then %do;
+90         			%let ver = 2;
+91         	%end;
+92         	%else %do;
+93         			%let ver = 3;
+94         	%end;
+95
+96         	%do i=1 %to &months;
+97         			proc freq data=ARCH20&yr..ccaea&yr&ver.(where=(client=&client.))  noprint;
+98         				/*NOTE:   This step "pivots" the enrollment data for each plan (plan1-plan12) variables to long form
+99         						   to create the following dataset structure:
+100        										hlthplan  client  plan  enrollment yearmonth
+101        						  IT IS PERFORMANCE DRAG DUE TO REPEATED CALLS TO THE CCAEA FILES.
+102        			               Option) replacement by Proc Transpose or data step is an option
+103        								NOTE) the yearmonth variable is needed is later steps and would need to be created
+104        				*/
+105        					table hlthplan*client*plan&i/ out=&outlib..tmp;
+106        			run;
+107
+108        			%if &i=1 AND &yr=&py %then %do;
+109        					data &outlib..&outfile (keep = hlthplan client plan count year month yearmonth);
+110        						 set &outlib..tmp;
+111        						 year = &yr;
+112        						 month = &i;
+113        						 yearmonth = 100*year+month;
+114        						 rename plan&i = plan
+115        						 				 ;
+116        					run;
+117        			%end;
+118
+119        			%else %do;
+120        					data &outlib..&outfile(keep = hlthplan client plan count year month yearmonth);
+121        						set &outlib..&outfile(in=a)
+122        						    &outlib..tmp(in=b
+123        						    		   rename=(plan&i=plan)
+124        						    	  );
+125        						if b then do;
+126        						 year = &yr;
+127        						 month = &i;
+128        						 yearmonth = 100*year+month;
+129         						end;
+130        					run;
+131        			%end;
+132
+133        		proc datasets library=&outlib. noprint;
+134        			delete tmp;
+135        		run;
+136
+137        	%end;
+138         %end;
+139
+140          /*sort and transpose the client data*/
+141         proc sort data=&outlib..&outfile.(keep=count yearmonth plan client)
+142         								 out=&outlib..tmp;
+143        	 by client plan;
+144         run;
+145
+146         proc transpose data=&outlib..tmp
+147         				out=&outlib..&outfile
+148         				name=enrollment
+149        				label=label
+150        				prefix=m;
+151        	by client plan;
+152        	id yearmonth;
+153        	var count;
+154         run;
+155
+156         /*add plnkey variable back to dataset: 20170315 edits*/
+157         	/*note1: this is only for years prior to 2014 (if statement used)*/
+158         	/*note2: The 1st month (plan1) is used in matching. NO MATCHING TO ACTUAL PLAN START MONTH IS ENFORCED*/
+159        %if &cy<14 %then %do;
+160        	%let ver = 3;
+161        	proc sql;
+162        		create table &outlib..&outfile as
+163        			select 	a.*,
+164        					b.plankey
+165        			from
+166        				&outlib..&outfile as a
+167        			  LEFT JOIN
+168        				(select
+169        					client,
+170        					plan,
+171        					plankey
+172        				 from (
+173        						select
+174        							client,
+175        							plan,
+176        							plankey,
+177        							seqnum,
+178        							min(seqnum) as min_seqnum
+179        						from
+180        				  			ARCH20&cy..ccaep&cy&ver.(where=(client=&client.))
+181        						group by client, plan
+182        						)
+183        				  where seqnum=min_seqnum
+184        				  ) as b
+185        			 	on (a.plan = b.plan)
+186        	;
+187        	quit;
+188        %end;
+189        %else %do;
+190        	data &outlib..&outfile;
+191        		set &outlib..&outfile;
+192        		plankey = .;
+193        	run;
+194        %end;
+195
+196         proc datasets library=&outlib. noprint;
+197        		delete tmp;
+198         run;
+199
+200        %mend create_enroll_all;
+201
+202
+203
+204        %create_enroll_all(12,135,outfile=enroll,outlib=outsas);
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 2 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 2 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 4 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 4 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 6 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 6 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 8 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 8 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 10 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 10 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 12 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 12 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 14 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 14 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 16 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 16 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 18 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 18 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 20 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 20 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 22 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 22 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 24 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 24 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 26 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 26 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 28 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 28 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 30 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 30 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 32 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 32 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 34 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 34 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 36 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 36 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 38 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 38 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 40 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 40 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 42 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 42 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 44 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 44 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 46 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 46 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 48 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 48 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 50 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 50 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 52 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 52 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 54 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 54 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 56 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 56 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 58 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 58 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 60 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 60 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 62 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 62 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 64 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 64 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 66 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 66 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 68 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 68 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 70 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC FREQ
+NOTE: The data set OUTSAS.TMP has 2 observations and 5 variables.
+NOTE: PROC FREQ statement used.
+NOTE: DATA OUTSAS.ENROLL
+
+
+NOTE: There were 70 observations read from the data set OUTSAS.ENROLL.
+NOTE: There were 2 observations read from the data set OUTSAS.TMP.
+NOTE: The data set OUTSAS.ENROLL has 72 observations and 7 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+NOTE: PROC SORT data=OUTSAS.ENROLL
+
+NOTE: There were 72 observations read from the data set OUTSAS.ENROLL.
+NOTE: The data set OUTSAS.TMP has 72 observations and 4 variables.
+NOTE: PROC SORT statement used.
+NOTE: PROC TRANSPOSE data=OUTSAS.TMP
+
+NOTE: The data set OUTSAS.ENROLL has 3 observations and 39 variables.
+NOTE: PROC SQL 
+
+WARNING: This CREATE TABLE statement recursively references the target table. A consequence of this is a possible data integrity problem.
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: Table OUTSAS.ENROLL created, with 3 rows and 40 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: Deleting OUTSAS.TMP (memtype=DATA).
+205        proc print data=outsas.enroll(obs=10); run;
+NOTE: PROC DATASETS library=OUTSAS
+
+NOTE: PROC PRINT data=OUTSAS.ENROLL
+
+
+NOTE: There were 3 observations read from the data set OUTSAS.ENROLL.
+NOTE: PROC PRINT elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds

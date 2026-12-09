@@ -1,0 +1,15 @@
+{
+  "_captured_at": "2026-12-09T10:53:34.193906Z",
+  "_captured_run_id": "r_db80aa330b6b4702b3f8a99395b253f5",
+  "status": "ok",
+  "exit_code": 1,
+  "log_contains": [
+    "NOTE: The data set ARCH2011.CCAEA113 has 90 observations and 15 variables.",
+    "NOTE: The data set ARCH2012.CCAEA123 has 90 observations and 15 variables.",
+    "NOTE: The data set ARCH2013.CCAEA133 has 90 observations and 15 variables."
+  ],
+  "log_does_not_contain": [
+    "ERROR:",
+    "[JENNER-ERROR"
+  ]
+}

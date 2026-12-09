@@ -1,0 +1,405 @@
+1          options obs=100; /* cap input rows for the captured run */
+NOTE: Option OBS changed to 100.
+2
+3          /* mock MarketScan-shaped inputs so the macro can run */
+4          libname outsas ".";
+NOTE: Library OUTSAS assigned path=..
+5          libname arch2012 ".";
+NOTE: Library ARCH2012 assigned path=..
+6          data arch2012.ccaea123;
+7            client=135; hlthplan=1; rx=1;
+8            array plan{12} plan1-plan12;
+9            do enrolid=1 to 40;
+10             efamid=ceil(enrolid/2);
+11             do m=1 to 12; plan{m}=1059; if enrolid>30 then plan{m}=1060; end;
+12             output;
+13           end;
+14           drop m;
+15         run;
+NOTE: DATA ARCH2012.CCAEA123
+
+
+NOTE: The data set ARCH2012.CCAEA123 has 40 observations and 17 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+16         %macro claims(ds);
+17           data arch2012.&ds;
+18             client=135;
+19             do enrolid=1 to 40;
+20               efamid=ceil(enrolid/2);
+21               plan=1059; if enrolid>30 then plan=1060;
+22               do k=1 to 3;
+23                 svcdate=mdy(mod(enrolid+k*3,12)+1,10,2012);
+24                 pddate=svcdate+20;
+25                 facprof=ifc(mod(enrolid+k,2)=0,'P','F');
+26                 paidntwk=ifc(mod(enrolid,3)=0,'N','Y');
+27                 pay=round(100*k+enrolid,1);
+28                 output;
+29               end;
+30             end;
+31             drop k;
+32             format svcdate pddate date9.;
+33           run;
+34         %mend;
+35         %claims(ccaeo123)
+NOTE: DATA ARCH2012.CCAEO123
+
+
+NOTE: The data set ARCH2012.CCAEO123 has 120 observations and 9 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+36         %claims(ccaes123)
+NOTE: DATA ARCH2012.CCAES123
+
+
+NOTE: The data set ARCH2012.CCAES123 has 120 observations and 9 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+37         %claims(ccaed123)
+NOTE: DATA ARCH2012.CCAED123
+
+
+NOTE: The data set ARCH2012.CCAED123 has 120 observations and 9 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+38         %Macro util_files (
+39         		cur_client /*The current client for analysis (required)*/,
+40         		cur_plan /*The current plan within that client (required)*/,
+41         		start_year /*The year when the plan's benefit begins (required)*/,
+42         		start_month /*The first month of the plan's benefit year (required)*/,
+43         		end_year /*The year when the plan's benefit year ends (required)*/,
+44         		end_month /*The last month of the plan's benefit year (required)*/,
+45         		id = N /*if output files should have plan-specific ids:Y/N (N is default)*/,
+46         		outlib=outsas /*the output library(default outsas)*/,
+47         		ver_set=outsas.versions /*the dataset contains marketscan versions(default outsas.versions)*/
+48         );
+49         	/*MACRO UTILIZATION FILES:  This macro will identify and create four client-level output files
+50         	**	  	1) enroll_cy: A tracking of enrollment for the entire plan year
+51         	**	  	2) outpt: all outpatient utilization
+52         	**		3) inpt: all inpatient utilization
+53         	**		4) rx: all outpatient pharmacy
+54         	**
+55         	**	Note: A categorical variable, FAC_NET, is created for the outpt and inpt files that
+56         	**		  identified: "F"acility and "N"etwork charges
+57         	**
+58         	** DEVELOPMENT LOG
+59         	** date        | action 																			|Developer
+60         	** ------------+-----------------------------------------------------------------------------------------------
+61         	**20170221		Created Macro to separate from BPD deducatable macro									tjf
+62         	**					NOTE: The output files contain only individuals with countinuous enrollment
+63         	**						  it may exclude deaths and undercount family and ind values
+64         	**20170306		Removed any reference to PlanKey														tjf
+65         	*/
+66         /*FOR DEBUGGING: STEP BY STEP EXECUTION
+67         	%LET 	cur_client=135;
+68         	%LET 	cur_plan=1059 ;
+69         	%LET 	start_year=12 ;
+70         	%LET 	start_month=1 ;
+71         	%LET 	end_year=12 ;
+72         	%LET 	end_month=12 ;
+73         	%LET 	outlib=outsas ;
+74         	%LET 	ver_set=versions ;
+75
+76         run;
+77         */
+78         	/*
+79         	data _null_;
+80         		set &ver_set.(where=(year=&start_year.));
+81         		call symput('st_year_ver',put(version, 1. -L));
+82         	run;
+83         	data _null_;
+84         		set &ver_set.(where=(year=&end_year.));
+85         		call symput('end_year_ver',put(version, 1. -L));
+86         	run;
+87         	*/
+88
+89         	%if &start_year.=15 %then %do;
+90         			%let st_year_ver = 1;
+91         	%end;
+92         	%else %if &start_year.=14 %then %do;
+93         			%let st_year_ver = 2;
+94         	%end;
+95         	%else %do;
+96         			%let st_year_ver = 3;
+97         	%end;
+98
+99         	%if &end_year.=15 %then %do;
+100        			%let end_year_ver = 1;
+101        	%end;
+102        	%else %if &end_year.=14 %then %do;
+103        			%let end_year_ver = 2;
+104        	%end;
+105        	%else %do;
+106        			%let end_year_ver = 3;
+107        	%end;
+108
+109        	%if &start_year = &end_year %then %do;  /*identify continuously enrollment persons*/
+110        			data &outlib..enroll_cy (where=(client=&cur_client
+111         										    AND enrolid is not missing
+112        											)
+113        									 keep=  client enrolid efamid hlthplan rx
+114        											plan&start_month. - plan&end_month.
+115        									 );
+116        				set ARCH20&start_year..ccaea&start_year&st_year_ver;
+117        				array plan{12} PLAN1-PLAN12;
+118        				do a = &start_month to &end_month;
+119        						if plan{a} ne &cur_plan then delete;
+120        					end;
+121        			run;
+122
+123        			data &outlib..outpt;  /*Identify the outpatient claims for the client.
+124        								  Create a variable, FAC_NET, to parse inpatient facility and provider amounts as tdifferent coin and copays apply
+125        															*/
+126        				set ARCH20&start_year..ccaeo&start_year&st_year_ver (where=(client=&cur_client
+127        																			  AND PLAN=&cur_plan
+128        																			  AND enrolid is not missing
+129        																			  AND month(svcdate) ge &start_month
+130        																			  AND month(svcdate) le &end_month
+131        																						));
+132        				if FACPROF = 'P' & PAIDNTWK = 'Y' then
+133        					 	 FAC_NET = 'P_Y';
+134        				else if FACPROF = 'F' & PAIDNTWK = 'Y' then
+135        					 	 FAC_NET = 'F_Y';
+136        				else if FACPROF = 'P' & PAIDNTWK = 'N' then
+137        					 	 FAC_NET = 'F_N';
+138        				else FAC_NET = 'P_N';
+139        			run;
+140
+141
+142        			data &outlib..inpt;  /*Identify the inpatient claims for the client.
+143        								 Create a variable, FAC_NET, to parse inpatient facility and provider amounts as tdifferent coin and copays apply
+144        															*/
+145        				set ARCH20&start_year..ccaes&start_year&st_year_ver (where=(client=&cur_client
+146        																  AND PLAN=&cur_plan
+147        																  AND enrolid is not missing
+148        																  AND month(svcdate) ge &start_month
+149        																  AND month(svcdate) le &end_month
+150        				 													));
+151        				if FACPROF = 'P' & PAIDNTWK = 'Y' then
+152        						 	 FAC_NET = 'P_Y';
+153        				else if FACPROF = 'F' & PAIDNTWK = 'Y' then
+154        						 	 FAC_NET = 'F_Y';
+155        				else if FACPROF = 'P' & PAIDNTWK = 'N' then
+156        						 	 FAC_NET = 'F_N';
+157        				else FAC_NET = 'P_N';
+158        			run;
+159
+160        			data &outlib..rx;  /*Identify the rx claims for the client
+161        			  				 	NOTE: FAC_NET is not needed and not created
+162        							*/
+163        				set ARCH20&start_year..ccaed&start_year&st_year_ver  (where=(client=&cur_client
+164        															  		 	AND PLAN=&cur_plan
+165        															  			AND enrolid is not missing
+166        																  		AND month(svcdate) ge &start_month
+167        																  		AND month(svcdate) le &end_month
+168        				 														));
+169
+170        			run;
+171
+172        		%end;
+173        	%else %do;/*Enrollment accross multiple years*/
+174
+175        			data &outlib..enroll_st_yr (where=(client=&cur_client
+176         										    AND enrolid is not missing
+177        											)
+178        									 	keep= client
+179        											enrolid efamid hlthplan rx
+180        											plan&start_month. - plan12
+181        								);
+182        				set ARCH20&start_year..ccaea&start_year&st_year_ver;
+183         				array plan{12} PLAN1-PLAN12;
+184        				do a = &start_month to 12;
+185        					  	if plan{a} ne &cur_plan then delete;
+186        				  end;
+187        		 	run;
+188
+189        			data &outlib..enroll_end_yr(where=(client=&cur_client
+190         										    AND enrolid is not missing
+191        											)
+192        									 	keep = CLIENT
+193        										 	 PLAN1-PLAN&end_month
+194        											 ENROLID EFAMID HLTHPLAN RX
+195        															 );
+196        				set ARCH20&end_year..ccaea&end_year&end_year_ver;
+197        				array plan{12} PLAN1-PLAN12;
+198        				do a = 1 to &end_month;
+199        					   if PLAN{a} ne &cur_plan then delete;
+200        					end;
+201        			run;
+202
+203        			data &outlib..enroll_cy;  /*create continuous enrollment file*/
+204        				merge outsas.enroll_st_yr (in=styr)
+205        					  outsas.enroll_end_yr(in=edyr);
+206        				by client enrolid efamid hlthplan rx;
+207        				if (styr AND edyr) then output;
+208        			run;
+209
+210        			proc datasets library=&outlib noprint;
+211        				delete enroll_st_yr;
+212        				delete enroll_end_yr;
+213        			run;
+214
+215        			data &outlib..outpt;  /*Identify the outpatient claims for the client.
+216        								  Create a variable, FAC_NET, to parse inpatient facility and provider amounts as tdifferent coin and copays apply
+217        															*/
+218        				set ARCH20&start_year..ccaeo&start_year&st_year_ver. (where=(client=&cur_client
+219        																			  AND PLAN=&cur_plan
+220        																			  AND enrolid is not missing
+221        																			  AND month(svcdate) ge &start_month
+222        																						))
+223        				   ARCH20&end_year..ccaeo&end_year&end_year_ver     (where=(client=&cur_client
+224        																			  AND PLAN=&cur_plan
+225        																			  AND enrolid is not missing
+226        																			  AND month(svcdate) le &end_month
+227        																						))
+228        				;
+229
+230        				if FACPROF = 'P' & PAIDNTWK = 'Y' then
+231        					 	 FAC_NET = 'P_Y';
+232        				else if FACPROF = 'F' & PAIDNTWK = 'Y' then
+233        					 	 FAC_NET = 'F_Y';
+234        				else if FACPROF = 'P' & PAIDNTWK = 'N' then
+235        					 	 FAC_NET = 'F_N';
+236        				else FAC_NET = 'P_N';
+237        			run;
+238
+239        			data &outlib..inpt;  /*Identify the inpatient claims for the client.
+240        								 Create a variable, FAC_NET, to parse inpatient facility and provider amounts as tdifferent coin and copays apply
+241        															*/
+242        				set ARCH20&start_year..ccaes&start_year&st_year_ver (where=(client=&cur_client
+243        																  AND PLAN=&cur_plan
+244        																  AND enrolid is not missing
+245        																  AND month(svcdate) ge &start_month
+246        				 													))
+247        				    ARCH20&end_year..ccaes&end_year&end_year_ver (where=(client=&cur_client
+248        																  AND PLAN=&cur_plan
+249        																  AND enrolid is not missing
+250        																  AND month(svcdate) le &end_month
+251        				 													))
+252        				;
+253        				if FACPROF = 'P' & PAIDNTWK = 'Y' then
+254        						 	 FAC_NET = 'P_Y';
+255        				else if FACPROF = 'F' & PAIDNTWK = 'Y' then
+256        						 	 FAC_NET = 'F_Y';
+257        				else if FACPROF = 'P' & PAIDNTWK = 'N' then
+258        						 	 FAC_NET = 'F_N';
+259        				else FAC_NET = 'P_N';
+260        			run;
+261
+262        			data &outlib..rx;  /*Identify the rx claims for the client
+263        			  				 	NOTE: FAC_NET is not needed and not created
+264        							*/
+265        				set ARCH20&start_year..ccaed&start_year&st_year_ver  (where=(client=&cur_client
+266        															  		 	AND PLAN=&cur_plan
+267        															  			AND enrolid is not missing
+268        																  		AND month(svcdate) ge &start_month
+269        				 														))
+270        				    ARCH20&end_year..ccaed&end_year&end_year_ver  (where=(client=&cur_client
+271        															  		 	AND PLAN=&cur_plan
+272        															  			AND enrolid is not missing
+273        																  		AND month(svcdate) le &end_month
+274        				 														))
+275        				;
+276
+277        			run;
+278        		%end;
+279
+280        		proc sql;
+281        			create table &outlib..outpt as /*filter with the enrollment file*/
+282        				select  b.*
+283        				from 	&outlib..enroll_cy as a
+284        					INNER JOIN
+285        				  		&outlib..outpt as b
+286        					on (a.enrolid = b.enrolid)
+287        				order by b.enrolid, b.efamid, b.svcdate, b.pddate;
+288
+289        			create table &outlib..inpt as /*filter with the enrollment file*/
+290        				select  b.*
+291        				from 	&outlib..enroll_cy as a
+292        					INNER JOIN
+293        				  		&outlib..inpt as b
+294        					on (a.enrolid = b.enrolid)
+295        				order by b.enrolid, b.efamid, b.svcdate, b.pddate;
+296
+297        			create table &outlib..rx as /*filter with the enrollment file*/
+298        				select  b.*
+299        				from 	&outlib..enroll_cy as a
+300        					INNER JOIN
+301        				  		&outlib..rx as b
+302        					on (a.enrolid = b.enrolid)
+303        				order by b.enrolid, b.efamid, b.svcdate, b.pddate;
+304        		quit;
+305
+306        		%if &id=Y %then %do;
+307        			proc datasets library=&outlib. noprint;
+308        				change
+309        					enroll_cy	=enroll_cy_&cur_client._&cur_plan
+310        					outpt		=outpt_&cur_client._&cur_plan
+311        					inpt		=inpt_&cur_client._&cur_plan
+312        					rx			=rx_&cur_client._&cur_plan
+313        				;
+314        			run;
+315        		%end;
+316        %mend util_files;
+317
+318
+319        %util_files(135,1059,12,1,12,12);
+NOTE: DATA OUTSAS.ENROLL_CY
+
+
+NOTE: There were 40 observations read from the data set ARCH2012.CCAEA123.
+NOTE: The data set OUTSAS.ENROLL_CY has 30 observations and 17 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA OUTSAS.OUTPT
+
+
+NOTE: There were 90 observations read from the data set ARCH2012.CCAEO123.
+      WHERE (client=135) and (PLAN=1059) and enrolid is not null and (MONTH(svcdate)>=1) and (MONTH(svcdate)<=12);
+NOTE: The data set OUTSAS.OUTPT has 90 observations and 10 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA OUTSAS.INPT
+
+
+NOTE: There were 90 observations read from the data set ARCH2012.CCAES123.
+      WHERE (client=135) and (PLAN=1059) and enrolid is not null and (MONTH(svcdate)>=1) and (MONTH(svcdate)<=12);
+NOTE: The data set OUTSAS.INPT has 90 observations and 10 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: DATA OUTSAS.RX
+
+
+NOTE: There were 90 observations read from the data set ARCH2012.CCAED123.
+      WHERE (client=135) and (PLAN=1059) and enrolid is not null and (MONTH(svcdate)>=1) and (MONTH(svcdate)<=12);
+NOTE: The data set OUTSAS.RX has 90 observations and 9 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC SQL 
+
+WARNING: This CREATE TABLE statement recursively references the target table. A consequence of this is a possible data integrity problem.
+NOTE: Table OUTSAS.OUTPT created, with 90 rows and 10 columns.
+WARNING: This CREATE TABLE statement recursively references the target table. A consequence of this is a possible data integrity problem.
+NOTE: Table OUTSAS.INPT created, with 90 rows and 10 columns.
+WARNING: This CREATE TABLE statement recursively references the target table. A consequence of this is a possible data integrity problem.
+NOTE: Table OUTSAS.RX created, with 90 rows and 9 columns.
+NOTE: PROC SQL statement used.
+320        proc freq data=outsas.outpt; tables fac_net; run;
+NOTE: PROC FREQ
+NOTE: PROC FREQ statement used.
+321        proc print data=outsas.inpt(obs=5); run;
+NOTE: PROC PRINT data=OUTSAS.INPT
+
+
+NOTE: There were 5 observations read from the data set OUTSAS.INPT.
+NOTE: PROC PRINT elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
